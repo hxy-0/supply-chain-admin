@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app_image="${1:?Usage: publish.sh image:tag}"
-app_dir=/opt/1panel/apps/supply-chain-admin/supply-chain-admin
-jenkins_image=$(docker inspect --format '{{.Image}}' jenkins)
+: "${DEPLOY_HOST:?Missing DEPLOY_HOST}" "${DEPLOY_USER:?Missing DEPLOY_USER}"
+: "${DEPLOY_SSH_KEY:?Missing DEPLOY_SSH_KEY}" "${DEPLOY_KNOWN_HOSTS:?Missing DEPLOY_KNOWN_HOSTS}"
+[[ "${APP_IMAGE:-}" =~ ^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$ ]]
+umask 077
+ssh_dir=$(mktemp -d)
+trap 'rm -rf "$ssh_dir"' EXIT
+printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
+printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
 tar -cf - -C deploy docker-compose.yml |
-    docker run --rm -i --user 0 --entrypoint bash \
-        --mount "type=bind,src=$app_dir,dst=$app_dir" \
-        --mount type=bind,src=/usr/bin/docker,dst=/usr/bin/docker,readonly \
-        --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
-        --mount type=bind,src=/opt/1panel/apps/jenkins/jenkins/data/.docker/cli-plugins,dst=/root/.docker/cli-plugins,readonly \
-        -e DOCKER_CONFIG=/root/.docker -e "APP_DIR=$app_dir" -e "APP_IMAGE=$app_image" \
-        "$jenkins_image" -c 'set -euo pipefail; tar -xf - -C "$APP_DIR"; cd "$APP_DIR"; docker compose config --quiet; printf "APP_IMAGE=%s\n" "$APP_IMAGE" > .env; docker compose up -d --wait --wait-timeout 90'
+    ssh -i "$ssh_dir/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes \
+        -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+        -o "UserKnownHostsFile=$ssh_dir/known_hosts" -- "$DEPLOY_USER@$DEPLOY_HOST" \
+        "set -eu; cd '/opt/1panel/apps/supply-chain-admin/supply-chain-admin'; docker pull '$APP_IMAGE'; tar -xf -; export APP_IMAGE='$APP_IMAGE'; docker compose config --quiet; docker compose up -d --wait --wait-timeout 90; printf 'APP_IMAGE=%s\\n' \"\$APP_IMAGE\" > .env"
