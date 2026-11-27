@@ -79,6 +79,8 @@ export interface PurchaseExecutionItem extends PurchaseFulfillmentItem {
 export interface PurchaseFulfillment {
   fulfillmentId: string;
   fulfillmentNo: string;
+  pickupNodeName: string;
+  destinationNodeName: string;
   status: "PENDING" | "EXECUTING" | "COMPLETED" | "CANCELLED";
   cancelReason?: string;
   version: number;
