@@ -6,7 +6,7 @@ Nginx 提供静态文件和 API 代理。
 前端构建只包含浏览器资源，禁止在 VITE_* 变量、源代码或镜像中存放公众号/小程序 AppSecret。
 
 宿主机应用目录：`/opt/1panel/apps/supply-chain-admin/supply-chain-admin/`。
-目录中的 docker-compose.yml 和 .env 由 GitHub Actions 通过 SSH 发布，.env 记录已部署的镜像 digest。
+GitHub runner 按 digest 拉取并通过 SSH 传输镜像。应用目录中的 .env 记录已部署的提交 SHA 镜像标签。
 内网监听 `192.168.9.102:18082`，OpenResty 的 scm.hanxuyang.top 站点转发到此地址。
 API 代理匹配 vite.config.ts：产品、微信、小程序等模块保留 /api 前缀，其余业务接口去掉 /api。
 
