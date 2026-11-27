@@ -5,7 +5,7 @@ export function isRestorablePath(path: unknown): path is string {
     path.startsWith("/") &&
     !path.startsWith("//") &&
     !path.includes("\\") &&
-    !/^\/(?:login|oauth|redirect|access-denied|server-error|error)(?:[/?#]|$)/.test(
+    !/^\/(?:login|oauth|redirect|account-settings|access-denied|server-error|error)(?:[/?#]|$)/.test(
       path
     ) &&
     path !== "/"

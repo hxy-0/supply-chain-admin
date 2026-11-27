@@ -17,3 +17,7 @@ test("auth, external and invalid destinations cannot be restored", () => {
 test("different accounts have different saved page keys", () => {
   assert.notEqual(lastPageKey("admin"), lastPageKey("common"));
 });
+test("account settings cannot be restored as the login destination", () => {
+  assert.equal(loginDestination(undefined, "/account-settings?tab=profile"), "/welcome");
+  assert.equal(loginDestination("/account-settings", "/pms/products"), "/pms/products");
+});
