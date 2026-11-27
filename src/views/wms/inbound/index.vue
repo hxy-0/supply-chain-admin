@@ -103,6 +103,11 @@ onMounted(() => load());
           prop="deliveryBatchNo"
           label="交付批次"
         /><el-table-column prop="supplierName" label="供应商" />
+        <el-table-column label="预计到仓" width="180">
+          <template #default="{ row }">
+            {{ formatDateTime(row.expectedArrivalTime) }}
+          </template>
+        </el-table-column>
         <el-table-column label="状态"
           ><template #default="{ row }">{{
             inboundStatuses[row.status]

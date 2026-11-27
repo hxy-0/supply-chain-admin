@@ -52,7 +52,6 @@ export interface OrderPallet {
   containerId: string;
   containerCode: string;
   status: string;
-  plannedPickupTaskId?: string;
   handoverConfirmed: boolean;
   quantities: Record<string, number>;
 }
@@ -65,6 +64,9 @@ export interface TmsOrder extends OrderCommand {
   sourceOrderNo?: string;
   sourceShipmentId?: string;
   sourceShipmentNo?: string;
+  purchaseAsnNo?: string;
+  purchaseExecutionNo?: string;
+  actualPalletCount?: number;
   status: OrderStatus;
   destinationNodeName?: string;
   pickupNodeName?: string;
@@ -115,6 +117,16 @@ async function request<T>(
   return result.data;
 }
 export const orderApi = {
+  submitPurchaseAsn: (
+    id: string,
+    pallets: {
+      containerCode: string;
+      originNodeId: string;
+      destinationNodeId: string;
+      items: { orderItemId: string; quantity: number }[];
+    }[]
+  ) =>
+    request<string>("post", `/${encodeURIComponent(id)}/purchase-asn`, { pallets }),
   transport: (id: string) =>
     request<OrderTransport[]>("get", `/${encodeURIComponent(id)}/transport`),
   create: (data: OrderCommand) => request<TmsOrder>("post", "", data),

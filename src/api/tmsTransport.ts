@@ -74,6 +74,12 @@ export interface Trip {
   actualDepartureTime?: number;
   completedTime?: number;
   stops: TripStop[];
+  pickupTasks?: {
+    pickupTaskId: string;
+    taskNo: string;
+    pickupStopId: string;
+    status: string;
+  }[];
   containers: TripCargo[];
   unloadingTasks: UnloadingTask[];
 }

@@ -35,6 +35,19 @@ const loading = shallowRef(false);
 const acting = shallowRef("");
 const editing = shallowRef(false);
 const showing = shallowRef(false);
+const confirming = shallowRef(false);
+const fulfillmentToConfirm = shallowRef<PurchaseFulfillment>();
+const fulfillmentPlan = reactive({
+  plannedPackageCount: undefined as number | undefined,
+  expectPickupTime: "",
+  lines: [] as {
+    orderItemId: string;
+    goodsName: string;
+    skuCode: string;
+    available: number;
+    quantity: number | undefined;
+  }[]
+});
 const selected = ref<OmsOrder>();
 const warehouses = ref<Warehouse[]>([]);
 const statCards = ref<{ status: OrderStatus; label: string; count: number }[]>(
@@ -141,15 +154,48 @@ async function release(order: OmsOrder) {
     acting.value = "";
   }
 }
-async function createPurchaseExecution(fulfillment: PurchaseFulfillment) {
+function openFulfillmentConfirmation(fulfillment: PurchaseFulfillment) {
+  fulfillmentToConfirm.value = fulfillment;
+  fulfillmentPlan.plannedPackageCount = fulfillment.plannedPackageCount;
+  fulfillmentPlan.expectPickupTime = String(fulfillment.expectPickupTime);
+  fulfillmentPlan.lines = fulfillment.items.map(item => ({
+    orderItemId: item.orderItemId,
+    goodsName: item.goodsName,
+    skuCode: item.skuCode,
+    available: item.quantity,
+    quantity: item.quantity
+  }));
+  confirming.value = true;
+}
+async function confirmPurchaseFulfillment() {
+  const fulfillment = fulfillmentToConfirm.value;
+  if (!fulfillment || acting.value) return;
+  const { plannedPackageCount, expectPickupTime } =
+    fulfillmentPlan;
+  if (!plannedPackageCount || !expectPickupTime) {
+    ElMessage.warning("请填写预计托盘数和可提货时间");
+    return;
+  }
+  const pickupTime = Number(expectPickupTime);
+  const lines = fulfillmentPlan.lines.flatMap(line =>
+    line.quantity
+      ? [{ orderItemId: line.orderItemId, quantity: line.quantity }]
+      : []
+  );
+  if (!lines.length) {
+    ElMessage.warning("请填写至少一项本批发货数量");
+    return;
+  }
   try {
-    await ElMessageBox.confirm(
-      "将根据采购履约安排生成执行单；此操作不会下发运输。",
-      "生成执行单",
-      { type: "warning" }
-    );
     acting.value = fulfillment.fulfillmentId;
-    selected.value = await omsApi.createPurchaseExecution(fulfillment);
+    const order = await omsApi.confirmPurchaseFulfillment(fulfillment, {
+      plannedPackageCount,
+      expectPickupTime: pickupTime,
+      lines
+    });
+    if (selected.value?.orderId === order.orderId) selected.value = order;
+    confirming.value = false;
+    ElMessage.success("已生成执行批次，正在下发运输需求和入库通知");
     await Promise.all([load(), loadStats()]);
   } catch (error) {
     if (error instanceof Error) ElMessage.error(error.message);
@@ -157,15 +203,23 @@ async function createPurchaseExecution(fulfillment: PurchaseFulfillment) {
     acting.value = "";
   }
 }
-async function startPurchaseExecution(execution: PurchaseExecution) {
+async function reviewPurchaseShortage(fulfillment: PurchaseFulfillment, approved: boolean) {
+  if (acting.value) return;
   try {
     await ElMessageBox.confirm(
-      "开始执行后将正式向 TMS 下发采购运输需求。",
-      "开始执行",
+      approved ? "关闭本批待确认数量，已确认的批次继续执行。" : "驳回后供应商可以继续确认订单。",
+      approved ? "同意关闭未供数量" : "驳回关闭申请",
       { type: "warning" }
     );
-    acting.value = execution.executionId;
-    selected.value = await omsApi.startPurchaseExecution(execution);
+  } catch {
+    return;
+  }
+  if (acting.value) return;
+  try {
+    acting.value = fulfillment.fulfillmentId;
+    const order = await omsApi.reviewPurchaseShortage(fulfillment, approved);
+    if (selected.value?.orderId === order.orderId) selected.value = order;
+    ElMessage.success(approved ? "未供数量已关闭" : "已驳回关闭申请");
     await Promise.all([load(), loadStats()]);
   } catch (error) {
     if (error instanceof Error) ElMessage.error(error.message);
@@ -184,6 +238,7 @@ async function cancelPurchaseExecution(execution: PurchaseExecution) {
       execution,
       result.value.trim()
     );
+    ElMessage.success("取消申请已下发，请刷新查看运输处理结果");
     await Promise.all([load(), loadStats()]);
   } catch (error) {
     if (error instanceof Error) ElMessage.error(error.message);
@@ -197,7 +252,7 @@ async function cancel(order: OmsOrder) {
   try {
     const result = await ElMessageBox.prompt(
       remaining
-        ? "将取消未收货的全部剩余数量，已收货部分不受影响；采购执行尚未开始时不会下发运输。请输入取消原因"
+        ? "请输入取消剩余采购数量的原因。请先处理已确认的执行批次。"
         : "请输入取消原因",
       remaining ? "取消剩余数量" : "取消草稿",
       {
@@ -252,6 +307,7 @@ watch(
   () => {
     editing.value = false;
     showing.value = false;
+    confirming.value = false;
     selected.value = undefined;
     query.orderNo = "";
     query.status = undefined;
@@ -360,7 +416,7 @@ watch(
               提货 {{ formatDateTime((row as OmsOrder).expectPickupTime) }}
             </p>
             <p class="progress-line">
-              到货 {{ formatDateTime((row as OmsOrder).expectDeliveryTime) }}
+              <template v-if="orderType === 'TRANSFER'">到货 {{ formatDateTime((row as OmsOrder).expectDeliveryTime) }}</template>
             </p>
           </template></el-table-column
         >
@@ -436,10 +492,68 @@ watch(
       v-model="showing"
       :order="selected"
       @refresh="selected && open(selected)"
-      @create-execution="createPurchaseExecution"
-      @start-execution="startPurchaseExecution"
+      @confirm-fulfillment="openFulfillmentConfirmation"
+      @review-shortage="reviewPurchaseShortage"
       @cancel-execution="cancelPurchaseExecution"
     />
+    <el-dialog
+      v-model="confirming"
+      title="确认采购履约"
+      width="min(720px, 95vw)"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!acting"
+      :show-close="!acting"
+    >
+      <el-form
+        label-width="110px"
+        :disabled="Boolean(acting)"
+        @submit.prevent="confirmPurchaseFulfillment"
+      >
+        <el-table :data="fulfillmentPlan.lines" row-key="orderItemId" border>
+          <el-table-column prop="skuCode" label="SKU" />
+          <el-table-column prop="goodsName" label="商品" />
+          <el-table-column prop="available" label="待确认数量" width="110" />
+          <el-table-column label="本批发货数量" width="160">
+            <template #default="{ row }">
+              <el-input-number
+                v-model="row.quantity"
+                :aria-label="`${row.goodsName} 本批发货数量`"
+                :min="0"
+                :max="row.available"
+                :precision="0"
+                size="small"
+              />
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-form-item label="预计托盘数" required>
+          <el-input-number
+            v-model="fulfillmentPlan.plannedPackageCount"
+            :min="1"
+            :max="2147483647"
+            :precision="0"
+          />
+        </el-form-item>
+        <el-form-item label="可提货时间" required>
+          <el-date-picker
+            v-model="fulfillmentPlan.expectPickupTime"
+            type="datetime"
+            format="YYYY-MM-DD HH:mm:ss"
+            value-format="x"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button @click="confirming = false">取消</el-button>
+          <el-button
+            type="primary"
+            native-type="submit"
+            :loading="Boolean(acting)"
+          >
+            确认并生成执行单
+          </el-button>
+        </el-form-item>
+      </el-form>
+    </el-dialog>
   </div>
 </template>
 

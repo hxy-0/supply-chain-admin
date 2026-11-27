@@ -8,10 +8,12 @@ import { statusLabels } from "./presentation";
 import OrderDialog from "./components/OrderDialog.vue";
 import WorkspaceHeader from "@/components/Tms/WorkspaceHeader.vue";
 import GenerateTripDrawer from "./components/GenerateTripDrawer.vue";
+import PurchaseAsnDialog from "./components/PurchaseAsnDialog.vue";
 
 defineOptions({ name: "TmsOrder" });
 const filter = reactive({
   orderNo: "",
+  sourceOrderNo: "",
   senderName: "",
   receiverPhone: "",
   statuses: [] as OrderStatus[],
@@ -25,11 +27,17 @@ const loading = ref(false);
 const dialogOpen = ref(false);
 const readonly = ref(true);
 const selected = ref<TmsOrder>();
+const asnOrders = ref<TmsOrder[]>([]);
+const asnOpen = ref(false);
 const detailLoading = ref(false);
 const actionId = ref<string>();
 const tripOpen = ref(false);
 const checkedOrders = ref<TmsOrder[]>([]);
 const tripOrderIds = ref<string[]>([]);
+const canSubmitSelectedAsn = computed(() =>
+  checkedOrders.value.length > 1 &&
+  checkedOrders.value.every(order => order.omsOrderId && !order.sourceShipmentId && !order.purchaseAsnNo)
+);
 const pageStatuses = computed(() =>
   Object.entries(statusLabels).map(([status, label]) => ({
     status: status as OrderStatus,
@@ -89,6 +97,7 @@ function search() {
 function reset() {
   Object.assign(filter, {
     orderNo: "",
+    sourceOrderNo: "",
     senderName: "",
     receiverPhone: "",
     statuses: []
@@ -117,6 +126,17 @@ async function show(row: TmsOrder, readOnly: boolean) {
     if (version === detailVersion) error(reason);
   } finally {
     if (version === detailVersion) detailLoading.value = false;
+  }
+}
+async function openAsn(rows: TmsOrder[]) {
+  detailLoading.value = true;
+  try {
+    asnOrders.value = await Promise.all(rows.map(row => orderApi.detail(row.orderId)));
+    asnOpen.value = true;
+  } catch (reason) {
+    error(reason);
+  } finally {
+    detailLoading.value = false;
   }
 }
 async function action(row: TmsOrder, kind: "cancel" | "close") {
@@ -186,6 +206,13 @@ onMounted(load);
           </div>
           <div>
             <el-button
+              v-if="hasPerms('tms:order:edit') && canSubmitSelectedAsn"
+              :disabled="detailLoading"
+              @click="openAsn(checkedOrders)"
+            >
+              合并登记托盘
+            </el-button>
+            <el-button
               v-if="hasPerms('tms:order:split')"
               type="primary"
               :disabled="!checkedOrders.length || loading"
@@ -208,6 +235,13 @@ onMounted(load);
           ><el-input
             v-model="filter.orderNo"
             placeholder="完整订单号"
+            clearable
+            @keyup.enter="search"
+        /></el-form-item>
+        <el-form-item label="来源单号"
+          ><el-input
+            v-model="filter.sourceOrderNo"
+            placeholder="完整采购单号或调拨单号"
             clearable
             @keyup.enter="search"
         /></el-form-item>
@@ -297,7 +331,10 @@ onMounted(load);
         >
         <el-table-column label="业务来源" min-width="200">
           <template #default="{ row }">
-            <div>{{ row.sourceOrderNo || "直接运输订单" }}</div>
+            <div v-if="row.sourceOrderNo">{{ row.sourceOrderNo }}</div>
+            <div v-else-if="!row.managed">直接运输订单</div>
+            <div v-if="row.purchaseExecutionNo">{{ row.purchaseExecutionNo }}</div>
+            <div v-if="row.purchaseAsnNo">已打包 {{ row.actualPalletCount }} 托</div>
             <div v-if="row.sourceShipmentNo">
               发运批次 {{ row.sourceShipmentNo }}
             </div>
@@ -334,7 +371,7 @@ onMounted(load);
             formatDateTime(row.createTime)
           }}</template></el-table-column
         >
-        <el-table-column label="操作" width="230" fixed="right"
+        <el-table-column label="操作" width="260" fixed="right"
           ><template #default="{ row }">
             <el-button
               link
@@ -342,6 +379,14 @@ onMounted(load);
               :disabled="detailLoading"
               @click="show(row as TmsOrder, true)"
               >查看</el-button
+            >
+            <el-button
+              v-if="hasPerms('tms:order:edit') && row.omsOrderId && !row.sourceShipmentId && !row.purchaseAsnNo && active(row as TmsOrder)"
+              link
+              type="primary"
+              :disabled="detailLoading"
+              @click="openAsn([row as TmsOrder])"
+              >登记托盘</el-button
             >
             <el-button
               v-if="hasPerms('tms:order:edit') && !row.managed"
@@ -386,6 +431,12 @@ onMounted(load);
       v-model="dialogOpen"
       :order="selected"
       :readonly="readonly"
+      @saved="load"
+    />
+    <PurchaseAsnDialog
+      v-if="asnOpen && asnOrders.length"
+      v-model="asnOpen"
+      :orders="asnOrders"
       @saved="load"
     />
     <GenerateTripDrawer

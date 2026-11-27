@@ -139,7 +139,7 @@ function opened() {
       receiverPhone: order.receiverPhone,
       plannedPackageCount: order.plannedPackageCount,
       expectPickupTime: String(order.expectPickupTime),
-      expectDeliveryTime: String(order.expectDeliveryTime),
+      expectDeliveryTime: String(order.expectDeliveryTime ?? ""),
       remark: order.remark,
       version: order.version,
       items: order.items.map(row => ({
@@ -167,7 +167,7 @@ async function save() {
     !form.receiverPhone.trim() ||
     !form.items.length ||
     !form.expectPickupTime ||
-    !form.expectDeliveryTime ||
+    (transfer.value && !form.expectDeliveryTime) ||
     (transfer.value
       ? !form.sourceWarehouseId ||
         String(form.sourceWarehouseId) === String(form.targetWarehouseId)
@@ -185,7 +185,7 @@ async function save() {
     pickupNodeId: transfer.value ? undefined : form.pickupNodeId,
     sourceWarehouseId: transfer.value ? form.sourceWarehouseId : undefined,
     expectPickupTime: Number(form.expectPickupTime),
-    expectDeliveryTime: Number(form.expectDeliveryTime),
+    expectDeliveryTime: transfer.value ? Number(form.expectDeliveryTime) : undefined,
     items: form.items.map(row => ({
       skuId: row.skuId,
       unit: row.unit,
@@ -332,7 +332,7 @@ async function save() {
       </el-row>
       <el-row :gutter="12">
         <el-col :span="12"
-          ><el-form-item label="计划包裹数" required
+          ><el-form-item :label="transfer ? '计划包裹数' : '预计托盘数'" required
             ><el-input-number
               v-model="form.plannedPackageCount"
               :min="1"
@@ -348,7 +348,7 @@ async function save() {
               value-format="x" /></el-form-item
         ></el-col>
       </el-row>
-      <el-form-item label="计划到货" required
+      <el-form-item v-if="transfer" label="计划到货" required
         ><el-date-picker
           v-model="form.expectDeliveryTime"
           type="datetime"

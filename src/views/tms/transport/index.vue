@@ -27,6 +27,13 @@ const cargoLabels: Record<string, string> = {
   LOADED: "已装车",
   UNLOADED: "已卸货"
 };
+const pickupLabels: Record<string, string> = {
+  PENDING: "待安排",
+  ASSIGNED: "已安排",
+  PARTIALLY_PICKED: "部分提货",
+  FINISHED: "已结束",
+  CANCELLED: "已取消"
+};
 
 const rows = ref<Trip[]>([]);
 const page = ref(1);
@@ -424,6 +431,21 @@ onUnmounted(() => {
           >
         </div>
         <TripRouteProgress :trip="trip" />
+
+        <h3 class="mt-4 mb-2 font-semibold">提货作业</h3>
+        <el-table :data="trip.pickupTasks" border empty-text="暂无提货作业">
+          <el-table-column prop="taskNo" label="提货任务号" />
+          <el-table-column label="提货停靠点">
+            <template #default="{ row }">
+              {{ trip.stops.find(stop => stop.stopId === row.pickupStopId)?.nodeName }}
+            </template>
+          </el-table-column>
+          <el-table-column label="状态">
+            <template #default="{ row }">
+              {{ pickupLabels[row.status] }}
+            </template>
+          </el-table-column>
+        </el-table>
 
         <h3 class="mt-4 mb-2 font-semibold">卸货任务（按卸货点聚合）</h3>
         <el-table :data="trip.unloadingTasks" border empty-text="暂无卸货任务">

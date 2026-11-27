@@ -11,13 +11,14 @@ const visible = defineModel<boolean>({ default: false });
 const props = defineProps<{ order?: OmsOrder }>();
 defineEmits<{
   refresh: [];
-  createExecution: [fulfillment: PurchaseFulfillment];
-  startExecution: [execution: PurchaseExecution];
+  confirmFulfillment: [fulfillment: PurchaseFulfillment];
+  reviewShortage: [fulfillment: PurchaseFulfillment, approved: boolean];
   cancelExecution: [execution: PurchaseExecution];
 }>();
 const documentLabels = {
   OUTBOUND: "源仓出库",
   SHIPMENT: "发运批次",
+  ASN: "正式 ASN",
   TRANSPORT: "运输订单",
   INBOUND: "到仓入库"
 };
@@ -37,13 +38,13 @@ const statuses: Record<string, string> = {
   PUTAWAY: "上架中"
 };
 const purchaseFulfillmentStatuses: Record<string, string> = {
-  PENDING: "待执行",
+  PENDING: "待确认",
   EXECUTING: "执行中",
   COMPLETED: "已完成",
   CANCELLED: "已取消"
 };
 const purchaseExecutionStatuses: Record<string, string> = {
-  CREATED: "待开始",
+  CREATED: "待装托 / ASN",
   EXECUTING: "执行中",
   COMPLETED: "已完成",
   CANCELLED: "已取消"
@@ -106,12 +107,14 @@ const steps = computed(() => {
         <el-descriptions-item label="计划提货">{{
           formatDateTime(order.expectPickupTime)
         }}</el-descriptions-item>
-        <el-descriptions-item label="计划到货">{{
+        <el-descriptions-item v-if="transfer" label="计划到货">{{
           formatDateTime(order.expectDeliveryTime)
         }}</el-descriptions-item>
-        <el-descriptions-item label="计划包裹数">{{
-          order.plannedPackageCount
-        }}</el-descriptions-item>
+        <el-descriptions-item
+          :label="transfer ? '计划包裹数' : '采购预计托盘数'"
+        >
+          {{ order.plannedPackageCount }}
+        </el-descriptions-item>
         <el-descriptions-item label="释放时间">{{
           formatDateTime(order.releasedTime)
         }}</el-descriptions-item>
@@ -173,19 +176,25 @@ const steps = computed(() => {
                 {{ purchaseFulfillmentStatuses[fulfillment.status] }}
               </span>
               <el-button
-                v-if="fulfillment.status === 'PENDING'"
+                v-if="fulfillment.status === 'PENDING' && !fulfillment.shortageReason"
                 type="primary"
                 size="small"
-                @click="$emit('createExecution', fulfillment)"
-                >生成执行单</el-button
+                @click="$emit('confirmFulfillment', fulfillment)"
+                >确认履约</el-button
               >
             </div>
           </template>
+          <div v-if="fulfillment.shortageReason">
+            <p class="progress-note">关闭未供数量待审核 · {{ fulfillment.shortageReason }}</p>
+            <el-button size="small" @click="$emit('reviewShortage', fulfillment, false)">驳回申请</el-button>
+            <el-button size="small" type="primary" @click="$emit('reviewShortage', fulfillment, true)">同意关闭未供数量</el-button>
+          </div>
+          <p v-if="fulfillment.cancelReason" class="progress-note">取消原因 · {{ fulfillment.cancelReason }}</p>
           <p class="progress-note">
             {{ fulfillment.pickupNodeName }} →
-            {{ fulfillment.destinationNodeName }} · 提货
-            {{ formatDateTime(fulfillment.expectPickupTime) }} · 到货
-            {{ formatDateTime(fulfillment.expectDeliveryTime) }}
+            {{ fulfillment.destinationNodeName }} · 预计
+            {{ fulfillment.plannedPackageCount }} 托 · 可提货
+            {{ formatDateTime(fulfillment.expectPickupTime) }}
           </p>
           <el-table
             :data="fulfillment.items"
@@ -219,16 +228,9 @@ const steps = computed(() => {
                 <el-button
                   v-if="row.status === 'CREATED'"
                   link
-                  type="primary"
-                  @click="$emit('startExecution', row as PurchaseExecution)"
-                  >开始执行</el-button
-                >
-                <el-button
-                  v-if="row.status === 'CREATED'"
-                  link
                   type="danger"
                   @click="$emit('cancelExecution', row as PurchaseExecution)"
-                  >取消</el-button
+                  >申请取消</el-button
                 >
               </template>
             </el-table-column>
@@ -242,14 +244,8 @@ const steps = computed(() => {
           order.status === 'DRAFT' || order.status === 'CANCELLED'
             ? '订单尚未下发履约需求'
             : order.orderType === 'PURCHASE' &&
-                order.purchaseFulfillments.every(fulfillment =>
-                  fulfillment.executions.every(
-                    execution =>
-                      execution.status !== 'EXECUTING' &&
-                      execution.status !== 'COMPLETED'
-                  )
-                )
-              ? '采购执行单开始后才会向下游下发'
+                order.purchaseFulfillments.every(fulfillment => !fulfillment.executions.length)
+              ? '确认采购批次后生成运输需求和入库通知'
               : '下游单据生成中，可稍后刷新'
         "
         :image-size="60"
@@ -261,6 +257,7 @@ const steps = computed(() => {
           }}</template></el-table-column
         >
         <el-table-column prop="documentNo" label="单据号" min-width="240" />
+        <el-table-column v-if="!transfer" prop="executionNo" label="采购执行单号" min-width="210" />
         <el-table-column label="状态" width="140"
           ><template #default="{ row }">{{
             statuses[row.status] || row.status

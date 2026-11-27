@@ -40,15 +40,16 @@ export interface OrderInput {
   receiverPhone: string;
   plannedPackageCount: number;
   expectPickupTime: number;
-  expectDeliveryTime: number;
+  expectDeliveryTime?: number | null;
   remark?: string;
   version?: number;
   items: OrderItemInput[];
 }
 export interface OrderDocument {
-  documentType: "OUTBOUND" | "SHIPMENT" | "TRANSPORT" | "INBOUND";
+  documentType: "OUTBOUND" | "SHIPMENT" | "TRANSPORT" | "INBOUND" | "ASN";
   documentId: string;
   documentNo: string;
+  executionNo?: string;
   status: string;
   updateTime: number;
 }
@@ -79,17 +80,22 @@ export interface PurchaseExecutionItem extends PurchaseFulfillmentItem {
 export interface PurchaseFulfillment {
   fulfillmentId: string;
   fulfillmentNo: string;
+  shortageReason?: string;
   pickupNodeName: string;
   destinationNodeName: string;
   status: "PENDING" | "EXECUTING" | "COMPLETED" | "CANCELLED";
   cancelReason?: string;
   version: number;
   createTime: number;
+  plannedPackageCount: number;
   expectPickupTime: number;
-  expectDeliveryTime: number;
   items: PurchaseFulfillmentItem[];
   executions: PurchaseExecution[];
 }
+export type PurchaseFulfillmentPlan = Pick<
+  PurchaseFulfillment,
+  "plannedPackageCount" | "expectPickupTime"
+> & { lines: { orderItemId: string; quantity: number }[] };
 export interface OmsOrder extends OrderInput {
   orderId: string;
   orderNo: string;
@@ -128,19 +134,20 @@ export const omsApi = {
     request<OmsOrder>("post", `/${order.orderId}/release`, {
       version: order.version
     }),
-  createPurchaseExecution: (fulfillment: PurchaseFulfillment) =>
+  confirmPurchaseFulfillment: (
+    fulfillment: PurchaseFulfillment,
+    plan: PurchaseFulfillmentPlan
+  ) =>
     request<OmsOrder>(
       "post",
-      `/purchase-fulfillments/${fulfillment.fulfillmentId}/executions`,
-      { version: fulfillment.version }
+      `/purchase-fulfillments/${fulfillment.fulfillmentId}/confirm`,
+      { ...plan, version: fulfillment.version }
     ),
-  startPurchaseExecution: (execution: PurchaseExecution) =>
+  reviewPurchaseShortage: (fulfillment: PurchaseFulfillment, approved: boolean) =>
     request<OmsOrder>(
       "post",
-      `/purchase-executions/${execution.executionId}/start`,
-      {
-        version: execution.version
-      }
+      `/purchase-fulfillments/${fulfillment.fulfillmentId}/shortage/${approved}`,
+      { version: fulfillment.version }
     ),
   cancelPurchaseExecution: (execution: PurchaseExecution, reason: string) =>
     request<OmsOrder>(

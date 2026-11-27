@@ -10,6 +10,7 @@ export interface InboundItem {
   skuCode?: string;
   skuName?: string;
   expectedQuantity: number;
+  arrivedQuantity?: number;
   receivedQuantity: number;
   putawayQuantity: number;
 }
@@ -22,6 +23,14 @@ export interface InboundOrder {
   sourceType: string;
   sourceNo?: string;
   deliveryBatchNo?: string;
+  expectedArrivalTime?: number;
+  asnNo?: string;
+  actualPalletCount?: number;
+  asnPallets?: {
+    containerId: string;
+    containerCode: string;
+    items: { containerItemId: string; orderItemId: string; quantity: number }[];
+  }[];
   supplierName?: string;
   createTime?: number;
   items: InboundItem[];

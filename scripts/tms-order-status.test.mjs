@@ -4,16 +4,14 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 // 在内存中执行后端的原始 CASE，覆盖分批及中转事实；不连接业务数据库。
-const migration = readFileSync(
-  new URL(
-    "../../db/postgresql/migrations/20261011_order_batch_trip.sql",
-    import.meta.url
-  ),
+const schema = readFileSync(
+  new URL("../../db/postgresql/schema.sql", import.meta.url),
   "utf8"
 );
-const expression = migration.match(
-  /SELECT (CASE[\s\S]*?END) INTO resolved_status/
-)[1];
+const expression = schema.match(
+  /SELECT tms_order\.version, tms_order\.status, (CASE[\s\S]*?END)\s+INTO expected_version, original_status, resolved_status/
+)?.[1];
+assert.ok(expression, "当前建库脚本缺少运输订单状态表达式");
 
 function fixture() {
   const db = new DatabaseSync(":memory:");

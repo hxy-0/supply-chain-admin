@@ -20,8 +20,7 @@ import {
   sortedPickupOrders,
   buildOrderTripRoute,
   tripRouteError,
-  allocationPreview,
-  palletAllocation
+  allocationPreview
 } from "../presentation";
 
 const open = defineModel<boolean>({ required: true });
@@ -31,27 +30,31 @@ const busy = ref(false);
 const loading = ref(false);
 const orders = ref<TmsOrder[]>([]);
 const items = computed(() =>
-  orders.value.flatMap(order =>
+  orders.value.filter(order => !order.managed).flatMap(order =>
     order.items.map(item => ({ ...item, orderNo: order.orderNo }))
   )
 );
 const carriers = ref<Carrier[]>([]);
 const nodes = ref<LogisticNode[]>([]);
 const quantities = ref<Record<string, string>>({});
-const selectedPalletCodes = ref<string[]>([]);
-function applyPalletSelection() {
-  try {
-    const result = palletAllocation(orders.value, selectedPalletCodes.value);
-    quantities.value = { ...quantities.value, ...result.quantities };
-    packageCounts.value = { ...packageCounts.value, ...result.packageCounts };
-  } catch (reason) {
-    error(reason);
-  }
-}
 const preview = computed(() =>
-  allocationPreview(orders.value, quantities.value)
+  allocationPreview(orders.value.filter(order => !order.managed), quantities.value)
 );
 const packageCounts = ref<Record<string, number | undefined>>({});
+const purchaseCounts = ref<Record<string, number | undefined>>({});
+function isPurchase(order: TmsOrder) {
+  return !!order.omsOrderId && !order.sourceShipmentId;
+}
+const purchaseStops = computed(() =>
+  Object.values(orders.value.filter(isPurchase).reduce<Record<string, {
+    nodeId: string; name: string; orders: TmsOrder[]
+  }>>((groups, order) => {
+    const nodeId = order.pickupNodeId;
+    if (!nodeId) return groups;
+    (groups[nodeId] ??= { nodeId, name: order.pickupNodeName || nodeId, orders: [] }).orders.push(order);
+    return groups;
+  }, {}))
+);
 const form = ref<GenerateTripCommand>(empty());
 let loadVersion = 0;
 const warehouses = computed(() =>
@@ -105,8 +108,8 @@ watch(open, async value => {
   }
   form.value = empty();
   quantities.value = {};
-  selectedPalletCodes.value = [];
   packageCounts.value = {};
+  purchaseCounts.value = {};
   orders.value = [];
   nodes.value = [];
   loading.value = true;
@@ -121,7 +124,11 @@ watch(open, async value => {
     }
     orders.value = sortedPickupOrders(detail);
     for (const order of orders.value) {
-      packageCounts.value[order.orderId] = order.plannedPackageCount;
+      if (!isPurchase(order)) packageCounts.value[order.orderId] = order.plannedPackageCount;
+    }
+    for (const group of purchaseStops.value) {
+      purchaseCounts.value[group.nodeId] = group.orders.reduce((total, order) =>
+        total + (order.plannedPackageCount || 0), 0);
     }
     resetRoute();
     for (const item of items.value) {
@@ -131,7 +138,6 @@ watch(open, async value => {
       );
       if (remaining !== "0") quantities.value[item.orderItemId] = remaining;
     }
-    applyPalletSelection();
   } catch (reason) {
     if (current === loadVersion) {
       error(reason);
@@ -225,7 +231,6 @@ async function save() {
       plannedQuantity: quantities.value[item.orderItemId].trim()
     }));
   if (
-    !requested.length ||
     requested.some(item => !validQuantity(item.plannedQuantity, true))
   )
     return ElMessage.warning("请选择本次提货明细并填写正整数数量");
@@ -244,7 +249,7 @@ async function save() {
   }
   const emptyOrders = orders.value.filter(
     order =>
-      !order.items.some(item =>
+      !order.managed && !order.items.some(item =>
         requested.some(line => line.orderItemId === item.orderItemId)
       )
   );
@@ -257,7 +262,7 @@ async function save() {
   if (!form.value.carrierId || orders.value.some(planMissing))
     return ElMessage.warning("请选择承运人，订单发货信息及计划必须完整");
   if (
-    orders.value.some(
+    orders.value.filter(order => !isPurchase(order)).some(
       order =>
         !Number.isInteger(packageCounts.value[order.orderId]) ||
         !validQuantity(packageCounts.value[order.orderId], true) ||
@@ -267,6 +272,10 @@ async function save() {
     return ElMessage.warning(
       "请为每个订单填写本次计划提货包裹数，必须为正整数"
     );
+  if (purchaseStops.value.some(group => {
+    const count = purchaseCounts.value[group.nodeId];
+    return !Number.isInteger(count) || !count || count < 1 || count > 2147483647;
+  })) return ElMessage.warning("请按提货点填写采购计划总托数");
   if (
     form.value.transportOrganizationType === "TRANSFER" &&
     !form.value.transferNodeId
@@ -288,8 +297,7 @@ async function save() {
       ...form.value,
       orderIds: props.orderIds,
       items: requested,
-      palletCodes: [...selectedPalletCodes.value],
-      orderPickups: orders.value.map(order => ({
+      orderPickups: orders.value.filter(order => !isPurchase(order)).map(order => ({
         orderId: order.orderId,
         plannedPackageCount: packageCounts.value[order.orderId]!
       })),
@@ -300,6 +308,7 @@ async function save() {
       stops: form.value.stops.map(stop => ({
         nodeId: stop.nodeId,
         pickup: stop.pickup,
+        purchasePackageCount: stop.pickup ? purchaseCounts.value[stop.nodeId] : undefined,
         plannedArrivalTime: Number(stop.plannedArrivalTime),
         plannedDepartureTime:
           stop.plannedDepartureTime == null || stop.plannedDepartureTime === ""
@@ -468,6 +477,17 @@ async function save() {
             min-width="130"
           />
         </el-table>
+        <section v-if="purchaseStops.length" class="order-goods">
+          <h4>采购计划托数</h4>
+          <div v-for="group in purchaseStops" :key="group.nodeId" class="order-goods-heading">
+            <strong>{{ group.name }}</strong>
+            <span>{{ group.orders.map(order => order.sourceOrderNo || order.orderNo).join("、") }}</span>
+            <label class="flex items-center gap-2">
+              本次计划总托数
+              <el-input-number v-model="purchaseCounts[group.nodeId]" :min="1" :max="2147483647" :precision="0" />
+            </label>
+          </div>
+        </section>
         <section
           v-for="order in orders"
           :key="order.orderId"
@@ -480,17 +500,19 @@ async function save() {
                 order.receiverName
               }}</span
             ><span>订单计划包裹数：{{ order.plannedPackageCount }}</span>
+            <span v-if="order.actualPalletCount">
+              ASN 实际托盘数：{{ order.actualPalletCount }}
+            </span>
             <span v-if="order.sourceShipmentId"
               >调拨批次
               {{
                 order.sourceShipmentNo
-              }}：选择本车原卡板，剩余卡板可另车安排</span
+              }}</span
             >
-            <label class="flex items-center gap-2">
+            <label v-if="!isPurchase(order)" class="flex items-center gap-2">
               本次计划提货包裹数
               <el-input-number
                 v-model="packageCounts[order.orderId]"
-                :disabled="!!order.sourceShipmentId"
                 :min="1"
                 :max="2147483647"
                 :precision="0"
@@ -500,32 +522,8 @@ async function save() {
               />
             </label>
           </div>
-          <el-checkbox-group
-            v-if="order.sourceShipmentId"
-            v-model="selectedPalletCodes"
-            @change="applyPalletSelection"
-          >
-            <el-checkbox
-              v-for="pallet in order.pallets"
-              :key="pallet.containerId"
-              :value="pallet.containerCode"
-              :disabled="
-                pallet.status !== 'PACKED' || !!pallet.plannedPickupTaskId
-              "
-            >
-              {{ pallet.containerCode }} ·
-              {{
-                pallet.plannedPickupTaskId
-                  ? "已排车"
-                  : pallet.status !== "PACKED"
-                    ? "已提货"
-                    : pallet.handoverConfirmed
-                      ? "已交接"
-                      : "待源仓交接"
-              }}
-            </el-checkbox>
-          </el-checkbox-group>
-          <el-table :data="order.items" border>
+          <p v-if="order.managed" class="text-sm">现场扫码确定本车托盘及商品数量。</p>
+          <el-table v-else :data="order.items" border>
             <el-table-column prop="goodsName" label="商品" min-width="200" />
             <el-table-column prop="unit" label="单位" width="80" />
             <el-table-column prop="orderedQuantity" label="订单数量" />
@@ -544,7 +542,6 @@ async function save() {
                   v-model="quantities[row.orderItemId]"
                   inputmode="numeric"
                   :disabled="
-                    !!order.sourceShipmentId ||
                     availablePickupQuantity(
                       row.orderedQuantity,
                       row.plannedQuantity

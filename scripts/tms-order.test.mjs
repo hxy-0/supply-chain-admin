@@ -78,7 +78,12 @@ test("editing preserves version and order-line identity", async () => {
 });
 
 test("order page submits multiple statuses and an empty selection clears the filter", async () => {
-  await orderApi.page({ statuses: ["EXECUTING", "DELIVERED"], pageNum: 1 });
+  await orderApi.page({
+    sourceOrderNo: "PO-1",
+    statuses: ["EXECUTING", "DELIVERED"],
+    pageNum: 1
+  });
+  assert.equal(calls.at(-1).data.sourceOrderNo, "PO-1");
   assert.deepEqual(calls.at(-1).data.statuses, ["EXECUTING", "DELIVERED"]);
   await orderApi.page({ statuses: [], pageNum: 1 });
   assert.deepEqual(calls.at(-1).data.statuses, []);

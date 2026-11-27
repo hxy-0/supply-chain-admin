@@ -7,9 +7,9 @@ export interface TripRouteStop {
   pickup: boolean;
   plannedArrivalTime?: number | string;
   plannedDepartureTime?: number | string;
+  purchasePackageCount?: number;
 }
 export interface GenerateTripCommand {
-  palletCodes?: string[];
   orderIds: string[];
   carrierId: string;
   items: { orderItemId: string; plannedQuantity: Quantity }[];

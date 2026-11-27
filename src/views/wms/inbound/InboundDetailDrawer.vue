@@ -83,17 +83,39 @@ async function lookup() {
         来源：{{ order.sourceType }} / {{ order.sourceNo || "手工入库" }} ·
         交付批次：{{ order.deliveryBatchNo || "未指定" }}
       </p>
+      <p v-if="order.expectedArrivalTime != null">
+        预计到仓：{{ formatDateTime(order.expectedArrivalTime) }}
+        <template v-if="order.asnNo">
+          · {{ order.asnNo }} · {{ order.actualPalletCount }} 托
+        </template>
+      </p>
       <el-table :data="order.items"
         ><el-table-column prop="sourceLineNo" label="来源行" />
         <el-table-column prop="skuCode" label="SKU" /><el-table-column
           prop="skuName"
           label="商品"
         />
-        <el-table-column prop="expectedQuantity" label="应收" /><el-table-column
+        <el-table-column prop="expectedQuantity" label="应收" />
+        <el-table-column prop="arrivedQuantity" label="实卸到仓" />
+        <el-table-column
           prop="receivedQuantity"
           label="已收"
         /><el-table-column prop="putawayQuantity" label="已上架" />
       </el-table>
+      <template v-if="order.asnPallets?.length">
+        <h4>实装托盘清单</h4>
+        <el-table :data="order.asnPallets" row-key="containerId" size="small">
+          <el-table-column prop="containerCode" label="托盘码" />
+          <el-table-column label="商品与数量">
+            <template #default="{ row }">
+              <div v-for="item in row.items" :key="item.containerItemId">
+                {{ order.items.find(line => line.sourceLineNo === item.orderItemId)?.skuCode || item.orderItemId }}
+                × {{ item.quantity }}
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
       <h4>到货批次与来源卡板</h4>
       <el-select
         v-model="arrivalId"
@@ -105,8 +127,6 @@ async function lookup() {
           :value="a.id"
           :label="
             a.arrivalNo +
-            ' / ' +
-            (a.tripNo || '自送') +
             ' / ' +
             arrivalStatuses[a.status]
           "
